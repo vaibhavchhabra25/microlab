@@ -4,6 +4,9 @@ Market microstructure research on crypto limit order books: full-depth book
 reconstruction from raw exchange data, short-horizon signal research, price
 impact estimation, and optimal execution backtesting.
 
+Full documentation — background, design principles, per-phase status and
+roadmap — lives in [docs/PROJECT.md](docs/PROJECT.md).
+
 ## Goals
 
 | # | Goal | Done when |
@@ -50,6 +53,16 @@ microlab ic --features data/features --out reports --horizons 1,2,5,10,30,60
 
 `ic` writes `reports/ic_table.csv` and a decay plot `reports/ic_decay.png`;
 observations are sampled non-overlapping per horizon so N is honest.
+
+```sh
+# backfill: fetch Binance historical daily dumps (checksum-verified) for
+# long-history trade data, independent of the live collector
+microlab backfill BTCUSDT --start 2026-06-29 --end 2026-07-05 --datasets trades,bookDepth
+```
+
+Binance publishes no historical L1/bookTicker data for futures, so
+event-level book research uses our own captures; backfill provides months of
+per-fill trade history for impact estimation.
 
 Further stages (impact, backtest) are added as the project progresses.
 

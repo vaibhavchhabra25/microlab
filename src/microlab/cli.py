@@ -44,6 +44,13 @@ def main() -> None:
     p_ic.add_argument("--out", type=Path, default=Path("reports"))
     p_ic.add_argument("--horizons", default="1,2,5,10,30,60")
 
+    p_bf = sub.add_parser("backfill", help="download Binance historical daily dumps")
+    p_bf.add_argument("symbol", help="e.g. BTCUSDT")
+    p_bf.add_argument("--start", required=True, help="YYYY-MM-DD")
+    p_bf.add_argument("--end", help="YYYY-MM-DD (default: start)")
+    p_bf.add_argument("--datasets", default="trades")
+    p_bf.add_argument("--out", type=Path, default=Path("data/backfill"))
+
     args = parser.parse_args()
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
@@ -68,6 +75,17 @@ def main() -> None:
         table = run_ic(args.features, args.out, horizons=horizons)
         with pl.Config(tbl_rows=-1):
             print(table)
+    elif args.command == "backfill":
+        from datetime import date
+
+        from microlab.backfill import run_backfill
+
+        start = date.fromisoformat(args.start)
+        end = date.fromisoformat(args.end) if args.end else start
+        run_backfill(
+            args.symbol, start, end,
+            datasets=tuple(args.datasets.split(",")), out_dir=args.out,
+        )
 
 
 if __name__ == "__main__":
