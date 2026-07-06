@@ -1,0 +1,72 @@
+"""Parse stage: raw capture files -> per-hour book/trade Parquet tables.
+
+Incremental: hours that already have output are skipped, and the current
+(still-growing) hour is left alone. When resuming mid-archive, the file just
+before the first unparsed hour is replayed without emitting, so the book is
+already synced when emission starts.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timezone
+from pathlib import Path
+
+from microlab.collect import iter_raw
+from microlab.replay import Replayer, ReplayStats
+
+log = logging.getLogger(__name__)
+
+
+def run_parse(raw_dir: Path, out_dir: Path, levels: int = 10) -> ReplayStats:
+    book_dir = out_dir / "book"
+    trade_dir = out_dir / "trades"
+    book_dir.mkdir(parents=True, exist_ok=True)
+    trade_dir.mkdir(parents=True, exist_ok=True)
+
+    raw_files = sorted(raw_dir.glob("*.jsonl.gz"))
+    current_hour = datetime.now(timezone.utc).strftime("%Y%m%d_%H")
+    raw_files = [p for p in raw_files if not p.stem.endswith(current_hour + ".jsonl")]
+    todo = [p for p in raw_files if not (book_dir / f"{_stem(p)}.parquet").exists()]
+
+    total = ReplayStats()
+    if not todo:
+        log.info("nothing to parse")
+        return total
+
+    symbol = _stem(todo[0]).rsplit("_", 2)[0]
+    replayer = Replayer(symbol, levels=levels)
+
+    first_idx = raw_files.index(todo[0])
+    if first_idx > 0:
+        warmup = raw_files[first_idx - 1]
+        log.info("warm-up replay: %s", warmup.name)
+        replayer.process(iter_raw(warmup), emit=False)
+
+    for path in todo:
+        book_df, trade_df, stats = replayer.process(iter_raw(path))
+        book_df.write_parquet(book_dir / f"{_stem(path)}.parquet")
+        trade_df.write_parquet(trade_dir / f"{_stem(path)}.parquet")
+        total.merge(stats)
+        log.info(
+            "%s: %d book rows, %d trades, %d gaps",
+            path.name,
+            len(book_df),
+            len(trade_df),
+            stats.gaps,
+        )
+
+    log.info(
+        "done: applied=%d stale=%d gaps=%d skipped_unsynced=%d trades=%d snapshots=%d",
+        total.applied,
+        total.stale,
+        total.gaps,
+        total.skipped_unsynced,
+        total.trades,
+        total.snapshots,
+    )
+    return total
+
+
+def _stem(path: Path) -> str:
+    return path.name.removesuffix(".jsonl.gz")
