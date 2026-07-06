@@ -39,12 +39,19 @@ pytest
 microlab collect BTCUSDT --out data/raw
 
 # stage 2: replay raw captures into per-hour book/trade parquet tables
-# (incremental: skips already-parsed hours and the still-growing current hour)
+# (incremental: reprocesses only hours whose raw file changed)
 microlab parse --raw data/raw --out data/parsed
+
+# stage 3: build 1-second research bars (OFI, microprice deviation, imbalance,
+# signed trade flow), then evaluate signal ICs against forward mid returns
+microlab features --parsed data/parsed --out data/features
+microlab ic --features data/features --out reports --horizons 1,2,5,10,30,60
 ```
 
-Further stages (features, impact, backtest) are added as the project
-progresses.
+`ic` writes `reports/ic_table.csv` and a decay plot `reports/ic_decay.png`;
+observations are sampled non-overlapping per horizon so N is honest.
+
+Further stages (impact, backtest) are added as the project progresses.
 
 ## Pipeline
 
@@ -52,8 +59,9 @@ progresses.
    diffs and `@aggTrade`, plus periodic REST snapshots.
 2. **Book reconstruction** — offline replay into a full-depth `OrderBook`
    (`src/microlab/book.py`), validated against Binance's sequence protocol.
-3. **Analytics** — order flow imbalance, microprice, spread/depth dynamics,
-   book heatmaps.
+3. **Analytics** — 1-second bars with Cont-Kukanov-Stoikov order flow
+   imbalance, microprice deviation, queue imbalance, and signed trade flow;
+   Spearman IC decay curves at 1s–60s horizons.
 4. **Impact model** — Kyle's lambda and square-root law fits from captured
    trades against book depth.
 5. **Execution** — Almgren-Chriss optimal trajectories backtested with

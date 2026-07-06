@@ -1,15 +1,16 @@
 """Parse stage: raw capture files -> per-hour book/trade Parquet tables.
 
-Incremental: hours that already have output are skipped, and the current
-(still-growing) hour is left alone. When resuming mid-archive, the file just
-before the first unparsed hour is replayed without emitting, so the book is
-already synced when emission starts.
+Incremental: an hour is reprocessed only when its raw file is newer than its
+output, so completed hours are skipped and the still-growing current hour is
+refreshed on each run. Stale files are assumed to be a contiguous tail of the
+archive (only the newest raw file ever grows). When resuming mid-archive, the
+file just before the first stale hour is replayed without emitting, so the
+book is already synced when emission starts.
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
 from pathlib import Path
 
 from microlab.collect import iter_raw
@@ -25,9 +26,7 @@ def run_parse(raw_dir: Path, out_dir: Path, levels: int = 10) -> ReplayStats:
     trade_dir.mkdir(parents=True, exist_ok=True)
 
     raw_files = sorted(raw_dir.glob("*.jsonl.gz"))
-    current_hour = datetime.now(timezone.utc).strftime("%Y%m%d_%H")
-    raw_files = [p for p in raw_files if not p.stem.endswith(current_hour + ".jsonl")]
-    todo = [p for p in raw_files if not (book_dir / f"{_stem(p)}.parquet").exists()]
+    todo = [p for p in raw_files if _stale(book_dir / f"{_stem(p)}.parquet", p)]
 
     total = ReplayStats()
     if not todo:
@@ -66,6 +65,10 @@ def run_parse(raw_dir: Path, out_dir: Path, levels: int = 10) -> ReplayStats:
         total.snapshots,
     )
     return total
+
+
+def _stale(out: Path, raw: Path) -> bool:
+    return not out.exists() or out.stat().st_mtime <= raw.stat().st_mtime
 
 
 def _stem(path: Path) -> str:
